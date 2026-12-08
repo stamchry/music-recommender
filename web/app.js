@@ -1,9 +1,9 @@
-// Music Recommender Studio · Serverless Cloud Backend Controller
+// Music Recommender web client
 const IS_LOCAL = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
 const CLOUD_API_URL = IS_LOCAL ? "/api/recommend" : "https://ujyf3ifvh65rsds7j4x27huhdm0hcinp.lambda-url.us-east-1.on.aws";
 
 document.addEventListener("DOMContentLoaded", () => {
-  // Classic Account Mode Elements
+  // Username mode elements
   const form = document.getElementById("rec-form");
   const input = document.getElementById("username-input");
   const submitBtn = document.getElementById("submit-button");
@@ -14,7 +14,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const modeBtnUser = document.getElementById("mode-btn-user");
   const modeBtnCustom = document.getElementById("mode-btn-custom");
 
-  // Custom Studio Mixer Elements
+  // Custom artist mix elements
   const customMixerContainer = document.getElementById("custom-mixer-container");
   const artistAutoInput = document.getElementById("artist-auto-input");
   const autocompleteDropdown = document.getElementById("autocomplete-dropdown");
@@ -32,7 +32,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const pillsContainer = document.getElementById("sampled-pills-container");
   const recsGrid = document.getElementById("recommendations-grid");
 
-  // Custom Mixer State
+  // Custom mix state
   let customProfile = []; // Array of { name: str, rating: num }
   let autocompleteTimeout = null;
   let focusedIndex = -1;
@@ -171,8 +171,8 @@ document.addEventListener("DOMContentLoaded", () => {
     const count = customProfile.length;
 
     if (count === 0) {
-      pillsStage.innerHTML = `<div id="empty-stage-msg" style="color: var(--term-dim); font-style: italic; font-size: 0.9rem;">No artists added yet! Use the box above to search and select favorite bands or artists you dislike.</div>`;
-      mixerCount.textContent = `0 / 5 Artists Added (Add ≥ 5 for precision!)`;
+      pillsStage.innerHTML = `<div id="empty-stage-msg" style="color: var(--term-dim); font-style: italic; font-size: 0.9rem;">No artists added yet. Search above to add artists you like or dislike.</div>`;
+      mixerCount.textContent = "0 artists added";
       mixerCount.style.color = "var(--term-amber)";
       clearMixerBtn.style.display = "none";
       generateCustomBtn.disabled = true;
@@ -187,12 +187,12 @@ document.addEventListener("DOMContentLoaded", () => {
     generateCustomBtn.style.cursor = "pointer";
 
     if (count >= 5) {
-      mixerCount.textContent = `${count} Artists Loaded (⚡ Optimal Acoustic Triangulation!)`;
+      mixerCount.textContent = `${count} artists added`;
       mixerCount.style.color = "var(--term-green)";
       generateCustomBtn.style.background = "var(--term-green)";
       generateCustomBtn.style.color = "var(--bg-terminal)";
     } else {
-      mixerCount.textContent = `${count} / 5 Artists Added (Add ${5 - count} more for optimal precision!)`;
+      mixerCount.textContent = `${count} artists added`;
       mixerCount.style.color = "var(--term-amber)";
       generateCustomBtn.style.background = "var(--bg-terminal)";
       generateCustomBtn.style.color = "var(--term-green)";
@@ -202,15 +202,14 @@ document.addEventListener("DOMContentLoaded", () => {
       const card = document.createElement("div");
       card.className = `artist-pill-card ${item.rating < 0 ? "negative-card" : ""}`;
       
-      const icon = item.rating >= 4 ? "🔥" : item.rating > 0 ? "👍" : item.rating === -3 ? "👎" : "🚫";
       card.innerHTML = `
-        <div class="artist-pill-name">${icon} ${escapeHtml(item.name)}</div>
+        <div class="artist-pill-name">${escapeHtml(item.name)}</div>
         <div class="rating-btn-group">
-          <button type="button" class="rating-btn ${item.rating === 5 ? 'active-rating-pos' : ''}" data-rating="5">🔥 +5 Love</button>
-          <button type="button" class="rating-btn ${item.rating === 3 ? 'active-rating-pos' : ''}" data-rating="3">👍 +3 Like</button>
-          <button type="button" class="rating-btn ${item.rating === -3 ? 'active-rating-neg' : ''}" data-rating="-3">👎 -3 Dislike</button>
-          <button type="button" class="rating-btn ${item.rating === -5 ? 'active-rating-neg' : ''}" data-rating="-5">🚫 -5 Ban</button>
-          <button type="button" class="remove-artist-btn" title="Remove Artist" aria-label="Remove Artist">❌</button>
+          <button type="button" class="rating-btn ${item.rating === 5 ? 'active-rating-pos' : ''}" data-rating="5">Like +5</button>
+          <button type="button" class="rating-btn ${item.rating === 3 ? 'active-rating-pos' : ''}" data-rating="3">Like +3</button>
+          <button type="button" class="rating-btn ${item.rating === -3 ? 'active-rating-neg' : ''}" data-rating="-3">Dislike -3</button>
+          <button type="button" class="rating-btn ${item.rating === -5 ? 'active-rating-neg' : ''}" data-rating="-5">Dislike -5</button>
+          <button type="button" class="remove-artist-btn" title="Remove artist" aria-label="Remove artist">Remove</button>
         </div>
       `;
 
@@ -245,16 +244,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // --- 4. PREDICTION EXECUTORS ---
-  function showStatus(icon, text, isError = false) {
+  // --- 4. RECOMMENDATION REQUESTS ---
+  function showStatus(label, text, isError = false) {
     const entry = document.createElement("div");
     entry.style.marginBottom = "0.5rem";
     if (isError) {
       entry.style.color = "#ff5f56";
-      entry.innerHTML = `<strong>${icon} Error:</strong> ${escapeHtml(text)}`;
+      entry.innerHTML = `<strong>${escapeHtml(label)}:</strong> ${escapeHtml(text)}`;
     } else {
       entry.style.color = "var(--text-main)";
-      entry.innerHTML = `<span style="color: var(--term-cyan); font-weight: 600;">${icon}</span> ${escapeHtml(text)}`;
+      entry.innerHTML = `<span style="color: var(--term-cyan); font-weight: 600;">${escapeHtml(label)}:</span> ${escapeHtml(text)}`;
     }
     logStream.appendChild(entry);
   }
@@ -274,7 +273,7 @@ document.addEventListener("DOMContentLoaded", () => {
     dashboard.classList.remove("visible");
     clearStatus();
     submitBtn.disabled = true;
-    showStatus("🔎", `Looking up music listening history for '${username}' on ListenBrainz...`);
+    showStatus("Lookup", `Looking up music listening history for '${username}' on ListenBrainz...`);
 
     try {
       const startTime = performance.now();
@@ -291,14 +290,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const data = await response.json();
       const elapsed = Math.round(performance.now() - startTime);
-      const catalogSize = data.total_catalog_artists ? `${data.total_catalog_artists.toLocaleString()} live` : "dynamic";
-      showStatus("🧠", `Comparing taste profile against ${catalogSize} community artist vectors...`);
-      showStatus("✨", `Success! Generated top artist recommendations in ${data.execution_time_ms || elapsed} ms.`);
+      const catalogSize = data.total_catalog_artists ? data.total_catalog_artists.toLocaleString() : "all";
+      showStatus("Model", `Comparing profile against ${catalogSize} artists...`);
+      showStatus("Done", `Generated recommendations in ${data.execution_time_ms || elapsed} ms.`);
       renderDashboard(data);
     } catch (err) {
       console.error(err);
       clearStatus();
-      showStatus("❌", err.message, true);
+      showStatus("Error", err.message, true);
     } finally {
       submitBtn.disabled = false;
     }
@@ -308,13 +307,13 @@ document.addEventListener("DOMContentLoaded", () => {
     dashboard.classList.remove("visible");
     clearStatus();
     generateCustomBtn.disabled = true;
-    showStatus("🎛️", `Compiling custom acoustic vector (${customProfile.length} active faders)...`);
+    showStatus("Profile", `Building a custom profile from ${customProfile.length} artists...`);
 
     try {
       const startTime = performance.now();
       // Format as ?artists=Daft Punk:5,Black Sabbath:-5
       const paramString = customProfile.map(a => `${a.name}:${a.rating}`).join(",");
-      const response = await fetch(`${CLOUD_API_URL}/?artists=${encodeURIComponent(paramString)}&username=${encodeURIComponent('Studio Custom Mixer')}`);
+      const response = await fetch(`${CLOUD_API_URL}/?artists=${encodeURIComponent(paramString)}&username=${encodeURIComponent('Custom artist mix')}`);
 
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
@@ -323,18 +322,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
       const data = await response.json();
       const elapsed = Math.round(performance.now() - startTime);
-      const catalogSize = data.total_catalog_artists ? `${data.total_catalog_artists.toLocaleString()} live` : "dynamic";
+      const catalogSize = data.total_catalog_artists ? data.total_catalog_artists.toLocaleString() : "all";
       
-      showStatus("🧬", `Projecting linear algebra matrix fold-in across ${catalogSize} item embeddings...`);
+      showStatus("Model", `Scoring candidates across ${catalogSize} artists...`);
       if (customProfile.some(a => a.rating < 0)) {
-        showStatus("🛡️", `Applying vector cosine similarity damping to penalize disliked acoustic genres!`);
+        showStatus("Ranking", "Penalizing candidates similar to disliked artists.");
       }
-      showStatus("✨", `Success! Discovered your customized Top-10 lineup in ${data.execution_time_ms || elapsed} ms.`);
+      showStatus("Done", `Generated recommendations in ${data.execution_time_ms || elapsed} ms.`);
       renderDashboard(data);
     } catch (err) {
       console.error(err);
       clearStatus();
-      showStatus("❌", err.message, true);
+      showStatus("Error", err.message, true);
     } finally {
       generateCustomBtn.disabled = false;
     }
@@ -345,24 +344,24 @@ document.addEventListener("DOMContentLoaded", () => {
     execMs.textContent = data.execution_time_ms || 198;
     matchCount.textContent = data.profile_matches_found || "0";
 
-    // Dynamically update live community user training statistics on page header
+    // Update the training-data user count in the page header
     if (data.total_community_users) {
       const statUsers = document.getElementById("stat-users");
-      if (statUsers) statUsers.textContent = `${data.total_community_users.toLocaleString()}+ community members`;
+      if (statUsers) statUsers.textContent = `Training data: ${data.total_community_users.toLocaleString()} community members`;
     }
 
-    // Format top scrobbles in plain English
+    // Show the profile artists used for the prediction
     const samples = data.top_scrobbles_sampled || [];
     if (samples.length === 0) {
-      pillsContainer.textContent = "No active play records found in community dictionary.";
+      pillsContainer.textContent = "No matching artists found in the trained catalog.";
     } else {
       pillsContainer.innerHTML = samples.map(item => {
         if (item.rating_type === 'negative' || item.plays < 0) {
-          return `<span style="color: #ff5555; font-weight: 600;">🚫 ${escapeHtml(item.name)} (${item.plays} ban)</span>`;
+          return `<span style="color: #ff5555; font-weight: 600;">${escapeHtml(item.name)} (rating ${item.plays})</span>`;
         } else if (item.rating_type === 'positive') {
-          return `<span style="color: var(--term-green); font-weight: 600;">🔥 ${escapeHtml(item.name)} (${item.plays} wt)</span>`;
+          return `<span style="color: var(--term-green); font-weight: 600;">${escapeHtml(item.name)} (${item.plays})</span>`;
         } else {
-          return `<span>🎵 ${escapeHtml(item.name)} (${item.plays} plays)</span>`;
+          return `<span>${escapeHtml(item.name)} (${item.plays} plays)</span>`;
         }
       }).join(" <span style='color: var(--term-dim);'>·</span> ");
     }
@@ -387,10 +386,10 @@ document.addEventListener("DOMContentLoaded", () => {
         <td>
           <div class="action-stack">
             <a href="${spotifyUrl}" target="_blank" rel="noopener noreferrer" class="action-btn spotify-btn">
-              <span>🎵</span> <span>Play on Spotify</span>
+              Listen on Spotify
             </a>
             <a href="${ytUrl}" target="_blank" rel="noopener noreferrer" class="action-btn youtube-btn">
-              <span>📺</span> <span>Listen on YouTube</span>
+              Listen on YouTube Music
             </a>
           </div>
         </td>

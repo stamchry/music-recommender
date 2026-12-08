@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Music Recommender Studio · AI Discovery Engine</title>
-  <meta name="description" content="Discover personalized music artist recommendations powered by machine learning and analyzed across 4.5+ million community song plays.">
+  <title>Music Recommender</title>
+  <meta name="description" content="Artist recommendations from public ListenBrainz listening data. Choose a ListenBrainz username or build a custom artist mix.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:ital,wght@0,300;0,400;0,500;0,700;1,400&display=swap">
@@ -19,7 +19,7 @@
         <span class="dot yellow"></span>
         <span class="dot green"></span>
       </div>
-      <div class="window-title">Music Recommender — Studio Console</div>
+      <div class="window-title">Music Recommender</div>
     </header>
 
     <div class="terminal-body">
@@ -47,24 +47,25 @@
 
       <section class="sys-info">
         <div style="font-size: 1rem; color: var(--text-bright); font-weight: 600; margin-bottom: 0.3rem;">
-          Discover your next favorite artists, powered by AI & community listening patterns.
+          Artist recommendations from public ListenBrainz listening data.
         </div>
         <div>
-          Trained offline across <strong>millions of real song plays</strong> from <strong id="stat-users">thousands of community members</strong> on <a href="https://listenbrainz.org" target="_blank" style="color: var(--term-cyan); text-decoration: none;">ListenBrainz</a>.
+          Choose a ListenBrainz username or build a custom artist mix. The model is trained offline on public data from <a href="https://listenbrainz.org" target="_blank" style="color: var(--term-cyan); text-decoration: none;">ListenBrainz</a>.
         </div>
+        <div id="stat-users" style="margin-top: 0.35rem;">Training data: community listening data</div>
       </section>
 
-      <!-- Mode Switcher Tabs -->
-      <div class="mode-switcher" aria-label="Prediction Mode Toggle" style="margin-bottom: 1.2rem; display: flex; gap: 0.8rem; flex-wrap: wrap; border-bottom: 1px dashed var(--border-color); padding-bottom: 0.8rem;">
-        <button id="mode-btn-user" class="mode-btn active-mode" type="button">🌐 ListenBrainz Username Lookup</button>
-        <button id="mode-btn-custom" class="mode-btn" type="button">🎛️ Custom Artist Mixer (No Account Needed!)</button>
+      <!-- Mode switcher -->
+      <div class="mode-switcher" aria-label="Recommendation mode" style="margin-bottom: 1.2rem; display: flex; gap: 0.8rem; flex-wrap: wrap; border-bottom: 1px dashed var(--border-color); padding-bottom: 0.8rem;">
+        <button id="mode-btn-user" class="mode-btn active-mode" type="button">ListenBrainz username</button>
+        <button id="mode-btn-custom" class="mode-btn" type="button">Custom artist mix</button>
       </div>
 
-      <!-- Mode 1: Friendly Input Bar -->
+      <!-- Username mode -->
       <div id="username-mode-container">
-        <form id="rec-form" onsubmit="return false;" aria-label="Prediction Search Bar">
+        <form id="rec-form" onsubmit="return false;" aria-label="Username recommendation form">
           <div class="prompt-line">
-            <label for="username-input" class="prompt-path" style="font-size: 1rem;">👉 Enter a ListenBrainz username:</label>
+            <label for="username-input" class="prompt-path" style="font-size: 1rem;">Enter a ListenBrainz username:</label>
             <div class="input-container">
               <input 
                 type="text" 
@@ -74,84 +75,84 @@
                 value="trampakulas"
                 required
                 autocomplete="off"
-                aria-label="Target ListenBrainz Username"
+                aria-label="ListenBrainz username"
               >
-              <button type="submit" id="submit-button" class="term-btn">Get Recommendations →</button>
+              <button type="submit" id="submit-button" class="term-btn">Get recommendations</button>
             </div>
           </div>
         </form>
 
-        <!-- Accessible Profile Presets -->
+        <!-- Example profiles -->
         <div class="args-row" id="presets-container" style="margin-top: 1rem;">
-          <span style="color: var(--term-dim);">Or try a live test profile:</span>
-          <button class="arg-btn user-tag" data-username="trampakulas" type="button">🎸 trampakulas (Classic Rock & Legends)</button>
-          <button class="arg-btn user-tag" data-username="lypka" type="button">🎛️ lypka (Electronic & Ambient)</button>
-          <button class="arg-btn user-tag" data-username="rexvizsla" type="button">🎤 rexvizsla (Modern Pop & Chart Hits)</button>
-          <button class="arg-btn user-tag" data-username="Tigermelon" type="button">🎷 Tigermelon (Math-Rock & Funk Grooves)</button>
-          <button class="arg-btn user-tag" data-username="Eslamov" type="button">🎧 Eslamov (Hip-Hop & R&B)</button>
+          <span style="color: var(--term-dim);">Or try an example profile:</span>
+          <button class="arg-btn user-tag" data-username="trampakulas" type="button">trampakulas</button>
+          <button class="arg-btn user-tag" data-username="lypka" type="button">lypka</button>
+          <button class="arg-btn user-tag" data-username="rexvizsla" type="button">rexvizsla</button>
+          <button class="arg-btn user-tag" data-username="Tigermelon" type="button">Tigermelon</button>
+          <button class="arg-btn user-tag" data-username="Eslamov" type="button">Eslamov</button>
         </div>
       </div>
 
-      <!-- Mode 2: Custom Artist Mixer Input (Initially Hidden) -->
+      <!-- Custom artist mix -->
       <div id="custom-mixer-container" class="custom-mixer" style="display: none;">
         <div class="prompt-line" style="flex-direction: column; align-items: stretch; gap: 0.5rem;">
-          <label for="artist-auto-input" class="prompt-path" style="font-size: 1rem;">👉 Type artist names to build your custom acoustic profile:</label>
+          <label for="artist-auto-input" class="prompt-path" style="font-size: 1rem;">Type artist names to build a custom profile:</label>
           
           <div class="auto-input-wrapper" style="position: relative;">
             <input 
               type="text" 
               id="artist-auto-input" 
               class="term-input" 
-              placeholder="Start typing an artist... (e.g. Daft Punk, Metallica, Taylor Swift)" 
+              placeholder="Start typing an artist, e.g. Daft Punk"
               autocomplete="off"
-              aria-label="Artist Autocomplete Search"
+              aria-label="Artist search"
               style="width: 100%;"
             >
-            <!-- Autocomplete Dropdown List -->
+            <!-- Autocomplete list -->
             <ul id="autocomplete-dropdown" class="autocomplete-list" style="display: none;"></ul>
           </div>
         </div>
 
-        <!-- Staging Buffer for Added Artist Pills -->
+        <!-- Selected artists -->
         <div class="mixer-stage" style="margin-top: 1.2rem; padding: 1rem; border: 1px solid var(--border-color); background: var(--bg-window); border-radius: 4px;">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.8rem; flex-wrap: wrap; gap: 0.5rem;">
-            <span style="font-weight: 600; color: var(--term-green);">🎚️ Active Faders (Your Favorites & Bans):</span>
-            <span id="mixer-count" style="font-size: 0.85rem; color: var(--term-amber); font-weight: bold;">0 / 5 Artists Added (Add ≥ 5 for precision!)</span>
+            <span style="font-weight: 600; color: var(--term-green);">Artists and ratings:</span>
+            <span id="mixer-count" style="font-size: 0.85rem; color: var(--term-amber); font-weight: bold;">0 artists added</span>
           </div>
           
           <div id="pills-stage" class="pills-stage" style="display: flex; flex-direction: column; gap: 0.6rem; min-height: 50px;">
-            <div id="empty-stage-msg" style="color: var(--term-dim); font-style: italic; font-size: 0.9rem;">No artists added yet! Use the box above to search and select favorite bands or artists you dislike.</div>
+            <div id="empty-stage-msg" style="color: var(--term-dim); font-style: italic; font-size: 0.9rem;">No artists added yet. Search above to add artists you like or dislike.</div>
           </div>
           
           <div style="margin-top: 1.2rem; display: flex; justify-content: flex-end; gap: 1rem; align-items: center;">
-            <button id="clear-mixer-btn" class="arg-btn" type="button" style="color: #ff5555; border-color: #ff5555; display: none;">🗑️ Clear Stage</button>
-            <button id="generate-custom-btn" class="term-btn" type="button" disabled style="opacity: 0.5; cursor: not-allowed;">GENERATE CUSTOM DISCOVERIES 🎧</button>
+            <button id="clear-mixer-btn" class="arg-btn" type="button" style="color: #ff5555; border-color: #ff5555; display: none;">Clear</button>
+            <button id="generate-custom-btn" class="term-btn" type="button" disabled style="opacity: 0.5; cursor: not-allowed;">Get recommendations</button>
           </div>
         </div>
       </div>
 
-      <!-- Human-Readable Execution Status -->
+      <!-- Status -->
       <section id="log-stream" aria-live="polite" style="margin: 1.5rem 0; font-size: 0.95rem;">
-        <!-- Dynamically injected conversational progress updates -->
+        <!-- Status messages -->
       </section>
 
-      <!-- Results Section -->
-      <section id="results-dashboard" class="results-console" aria-label="Recommendation Results Table">
+      <!-- Results -->
+      <section id="results-dashboard" class="results-console" aria-label="Recommendation results">
         <div class="profile-log" id="profile-summary">
           <div style="font-size: 1.1rem; font-weight: 700; color: var(--text-bright); margin-bottom: 0.4rem;">
-            🎵 Taste Summary for: <span id="display-username" style="color: var(--term-cyan);"></span>
+            Recommendations for: <span id="display-username" style="color: var(--term-cyan);"></span>
           </div>
           <div style="color: var(--term-dim);">
-            Our algorithm recognized <strong id="match-count" style="color: var(--term-green);">0</strong> of your favorite artists to understand your musical style in <span id="exec-ms">0</span> milliseconds.
+            Matched <strong id="match-count" style="color: var(--term-green);">0</strong> artists from your profile in <span id="exec-ms">0</span> ms.
           </div>
           <div style="margin-top: 0.8rem; padding-top: 0.8rem; border-top: 1px solid #1e252c; color: var(--text-main);">
-            <span style="color: var(--term-amber); font-weight: 600;">Your most-played artist sample:</span> 
+            <span style="color: var(--term-amber); font-weight: 600;">Artists used from your profile:</span>
             <span id="sampled-pills-container"></span>
           </div>
         </div>
 
         <div style="margin: 1.5rem 0 0.8rem 0; font-weight: 700; color: var(--text-bright); font-size: 1.05rem;">
-          ✨ Top 10 Recommended Artists for You to Discover (Excluding artists you already play):
+          Top 10 recommended artists (excluding artists you already play):
         </div>
 
         <div class="term-table-container">
@@ -159,13 +160,13 @@
             <thead>
               <tr>
                 <th style="width: 70px;">Rank</th>
-                <th>Recommended Artist</th>
-                <th style="width: 200px;">AI Fit Score</th>
-                <th style="width: 240px;">Listen Now</th>
+                <th>Recommended artist</th>
+                <th style="width: 200px;">Model score</th>
+                <th style="width: 240px;">Listen</th>
               </tr>
             </thead>
             <tbody id="recommendations-grid">
-              <!-- Dynamically populated artist recommendations -->
+              <!-- Recommendations -->
             </tbody>
           </table>
         </div>
@@ -173,7 +174,7 @@
     </div>
 
     <footer id="main-footer">
-      <div>Designed for fast discovery · Model artifacts hosted completely on AWS Free Tier</div>
+      <div>Static site on GitHub Pages. Recommendations from an AWS Lambda Function URL.</div>
     </footer>
   </main>
 

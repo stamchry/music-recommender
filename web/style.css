@@ -309,7 +309,7 @@ footer {
   background-color: #0e1114;
 }
 
-/* --- Mode Switcher & Custom Studio Mixer Styles --- */
+/* --- Mode switcher and custom artist mix styles --- */
 .mode-btn {
   background: transparent;
   color: var(--term-dim);
@@ -457,8 +457,8 @@ footer {
   border: none;
   color: var(--term-dim);
   cursor: pointer;
-  font-size: 1.1rem;
-  padding: 0 0.4rem;
+  font-size: 0.75rem;
+  padding: 0.25rem 0.6rem;
   transition: color 0.15s ease;
 }
 

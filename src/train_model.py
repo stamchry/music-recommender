@@ -4,6 +4,7 @@ os.environ["OPENBLAS_NUM_THREADS"] = "1"
 import logging
 import pickle
 from pathlib import Path
+import duckdb
 import pandas as pd
 import scipy.sparse as sparse
 import implicit
@@ -12,17 +13,35 @@ from dotenv import load_dotenv
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+def load_user_artist_counts(input_file, threads=2):
+    """
+    Aggregate play counts without materialising the full listens table.
+
+    The training parquet holds ~90M rows with several wide string columns
+    (track/release names and MBIDs). Loading all of it with pandas needs more
+    RAM than a GitHub-hosted runner has. DuckDB reads only the two columns we
+    need and streams the GROUP BY, keeping peak memory in the hundreds of MB.
+    """
+    con = duckdb.connect()
+    try:
+        con.execute(f"SET threads={int(threads)}")
+        return con.execute(
+            "SELECT user_name, artist_name, COUNT(*) AS plays "
+            "FROM read_parquet(?) GROUP BY user_name, artist_name",
+            [str(input_file)],
+        ).df()
+    finally:
+        con.close()
+
 def train_model(input_file, model_dir, factors=50, regularization=0.1, iterations=20, random_state=42):
     logger.info(f"Loading data from {input_file}")
-    df = pd.read_parquet(input_file)
+    df_counts = load_user_artist_counts(input_file)
     
-    if len(df) == 0:
+    if len(df_counts) == 0:
         logger.error("No data available to train the model.")
         return
         
     # We will build an implicit feedback model where items are artists.
-    df_counts = df.groupby(['user_name', 'artist_name']).size().reset_index(name='plays')
-    
     users = df_counts['user_name'].astype('category')
     artists = df_counts['artist_name'].astype('category')
     

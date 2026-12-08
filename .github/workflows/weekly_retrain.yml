@@ -16,6 +16,9 @@ jobs:
     env:
       LISTENBRAINZ_USERNAME: ${{ secrets.LISTENBRAINZ_USERNAME || 'trampakulas' }}
       LISTENBRAINZ_USERNAMES: ${{ secrets.LISTENBRAINZ_USERNAMES || 'trampakulas,lypka,rexvizsla,Tigermelon,Eslamov,Sn0wKobra' }}
+      # Optional, but gives authenticated (higher) rate limits and makes the
+      # request less likely to be caught by ListenBrainz's anti-bot gateway.
+      LISTENBRAINZ_TOKEN: ${{ secrets.LISTENBRAINZ_TOKEN }}
       AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}

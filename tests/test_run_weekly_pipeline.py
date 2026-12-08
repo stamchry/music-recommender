@@ -14,6 +14,13 @@ def test_execute_pipeline_step_failure():
         run_weekly_pipeline.execute_pipeline_step("Failing Step", failing_step)
     assert "aborted during step: Failing Step" in str(exc_info.value)
 
+def test_execute_pipeline_step_non_required_failure_continues():
+    def failing_step():
+        raise ValueError("Simulated failure")
+    assert run_weekly_pipeline.execute_pipeline_step(
+        "Optional Step", failing_step, required=False
+    ) is False
+
 def test_purge_temporary_raw_dumps(tmp_path):
     dummy_dir = tmp_path / "dump_raw"
     dummy_dir.mkdir()

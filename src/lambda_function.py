@@ -26,6 +26,13 @@ logger = logging.getLogger(__name__)
 # Warm-RAM Cache: Keeps loaded models in memory across repeated Lambda invocations for <50ms response times
 MODEL_CACHE = {}
 
+# ListenBrainz requires a descriptive User-Agent with a contact point; requests
+# using the default "python-requests/x.y" can be blocked by their anti-bot gateway.
+LISTENBRAINZ_HEADERS = {
+    "User-Agent": "music-recommender/0.1 (+https://github.com/stamchry/music-recommender)",
+    "Accept": "application/json",
+}
+
 def get_model_and_mappings():
     """
     Load serialized ALS model and mappings.
@@ -82,7 +89,7 @@ def fetch_user_artist_profile(username, max_artists=50):
     logger.info(f"Querying live ListenBrainz profile stats for {username}...")
     
     try:
-        response = requests.get(stats_url, params=params, timeout=10)
+        response = requests.get(stats_url, params=params, timeout=10, headers=LISTENBRAINZ_HEADERS)
         if response.status_code == 200 and response.text.strip():
             data = response.json()
             artists = data.get("payload", {}).get("artists", [])
@@ -97,7 +104,7 @@ def fetch_user_artist_profile(username, max_artists=50):
     logger.info(f"Falling back to recent listens scrobbles for {username}...")
     listens_url = f"https://api.listenbrainz.org/1/user/{username}/listens"
     try:
-        listens_resp = requests.get(listens_url, params={"count": 100}, timeout=10)
+        listens_resp = requests.get(listens_url, params={"count": 100}, timeout=10, headers=LISTENBRAINZ_HEADERS)
         if listens_resp.status_code == 404:
             return []
         listens_resp.raise_for_status()

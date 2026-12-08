@@ -1,5 +1,6 @@
 import json
 import pytest
+import requests
 import numpy as np
 import pandas as pd
 from unittest.mock import MagicMock, patch
@@ -96,6 +97,19 @@ def test_fetch_user_artist_profile_204_fallback(mock_get, mock_cached_model):
     data = json.loads(res["body"])
     assert data["username"] == "mock_fallback_user"
     assert data["profile_matches_found"] == 2
+
+
+def test_listenbrainz_get_retries_transient_connection_error():
+    success = MagicMock(status_code=200, text='{"payload": {"artists": []}}')
+    with patch(
+        "src.lambda_function.requests.get",
+        side_effect=[requests.exceptions.ConnectionError("reset"), success],
+    ) as mock_get, patch("src.lambda_function.time.sleep"):
+        result = lambda_function.listenbrainz_get(
+            "https://api.listenbrainz.org/1/stats/user/test/artists"
+        )
+    assert result is success
+    assert mock_get.call_count == 2
 
 
 def test_listenbrainz_get_solves_browser_challenge():

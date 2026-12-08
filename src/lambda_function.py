@@ -106,29 +106,53 @@ def solve_listenbrainz_challenge(response):
 
 
 def listenbrainz_get(url, params=None, timeout=10):
-    """GET JSON from ListenBrainz, handling MetaBrainz's browser challenge when present."""
+    """GET JSON from ListenBrainz, handling challenges and one transient retry."""
     headers = get_listenbrainz_headers()
-    try:
-        response = requests.get(url, params=params, timeout=timeout, headers=headers)
-    except requests.RequestException as exc:
-        raise ListenBrainzUnavailable("ListenBrainz request failed. Try again shortly.") from exc
+    last_error = None
 
-    if is_listenbrainz_challenge(response):
-        logger.info("ListenBrainz returned a browser-verification challenge; solving it.")
-        if not solve_listenbrainz_challenge(response):
-            raise ListenBrainzUnavailable(
-                "ListenBrainz is temporarily requiring browser verification. Try again shortly."
-            )
+    for attempt in range(2):
         try:
-            response = LISTENBRAINZ_SESSION.get(url, params=params, timeout=timeout, headers=headers)
+            response = requests.get(url, params=params, timeout=timeout, headers=headers)
         except requests.RequestException as exc:
+            last_error = exc
+            if attempt == 0:
+                time.sleep(0.5)
+                continue
             raise ListenBrainzUnavailable("ListenBrainz request failed. Try again shortly.") from exc
-        if is_listenbrainz_challenge(response):
-            raise ListenBrainzUnavailable(
-                "ListenBrainz is temporarily requiring browser verification. Try again shortly."
-            )
 
-    return response
+        if response.status_code == 429 and attempt == 0:
+            wait = response.headers.get("Retry-After", "0.5")
+            try:
+                wait = min(float(wait), 2.0)
+            except (TypeError, ValueError):
+                wait = 0.5
+            time.sleep(wait)
+            continue
+
+        if is_listenbrainz_challenge(response):
+            logger.info("ListenBrainz returned a browser-verification challenge; solving it.")
+            if not solve_listenbrainz_challenge(response):
+                raise ListenBrainzUnavailable(
+                    "ListenBrainz is temporarily requiring browser verification. Try again shortly."
+                )
+            try:
+                response = LISTENBRAINZ_SESSION.get(url, params=params, timeout=timeout, headers=headers)
+            except requests.RequestException as exc:
+                last_error = exc
+                if attempt == 0:
+                    time.sleep(0.5)
+                    continue
+                raise ListenBrainzUnavailable("ListenBrainz request failed. Try again shortly.") from exc
+            if is_listenbrainz_challenge(response):
+                raise ListenBrainzUnavailable(
+                    "ListenBrainz is temporarily requiring browser verification. Try again shortly."
+                )
+
+        if response.status_code == 429:
+            raise ListenBrainzUnavailable("ListenBrainz rate limit reached. Try again shortly.")
+        return response
+
+    raise ListenBrainzUnavailable("ListenBrainz request failed. Try again shortly.") from last_error
 
 def get_model_and_mappings():
     """

@@ -20,9 +20,12 @@ logger = logging.getLogger("WeeklyPipeline")
 from src import fetch_listens, fetch_dump, clean_duckdb, train_model
 from src.config import DATA_RAW_DUMP
 
-def execute_pipeline_step(step_name, step_function, *args, **kwargs):
+def execute_pipeline_step(step_name, step_function, *args, required=True, **kwargs):
     """
     Execute a data pipeline step with timing diagnostics and error tolerance.
+
+    Set required=False for supplementary steps that should not abort the whole
+    run when they fail (e.g. an optional third-party API harvest).
     """
     logger.info(f"=" * 70)
     logger.info(f"▶ STARTING STEP: {step_name}...")
@@ -37,6 +40,9 @@ def execute_pipeline_step(step_name, step_function, *args, **kwargs):
         elapsed_sec = round(time.time() - start_time, 2)
         logger.error(f"❌ FAILED STEP: {step_name} after {elapsed_sec}s!")
         logger.exception(e)
+        if not required:
+            logger.warning(f"⚠️ Non-critical step failed: {step_name}. Continuing with the rest of the pipeline...\n")
+            return False
         raise RuntimeError(f"Pipeline execution aborted during step: {step_name}")
 
 def purge_temporary_raw_dumps(data_raw_dump_dir):
@@ -139,8 +145,10 @@ def main():
         
     pipeline_start = time.time()
     
-    # 1. Harvest explicit user histories via REST API
-    execute_pipeline_step("1. Targeted REST API Harvest", fetch_listens.main)
+    # 1. Harvest explicit user histories via REST API.
+    # Optional: the community dumps in step 2 are the primary data source, so an
+    # outage or bot-mitigation block on ListenBrainz must not abort the run.
+    execute_pipeline_step("1. Targeted REST API Harvest", fetch_listens.main, required=False)
     
     # 2. Iterative Rolling-Window Dump Ingestion & DuckDB Compilation
     execute_pipeline_step("2. Iterative Rolling-Window Dump Ingestion & DuckDB Compilation", run_iterative_ingestion_and_cleaning)

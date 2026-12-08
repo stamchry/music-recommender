@@ -97,3 +97,47 @@ def test_fetch_user_artist_profile_204_fallback(mock_get, mock_cached_model):
     assert data["username"] == "mock_fallback_user"
     assert data["profile_matches_found"] == 2
 
+
+def test_listenbrainz_get_solves_browser_challenge():
+    challenge = MagicMock(
+        status_code=200,
+        text='<title>Verifying your browser</title> <script>const c="abc",t="123",d=1</script> __meb_verify',
+        url="https://api.listenbrainz.org/1/stats/user/test/artists?count=5",
+    )
+    success = MagicMock(
+        status_code=200,
+        text='{"payload": {"artists": []}}',
+    )
+    success.json.return_value = {"payload": {"artists": []}}
+
+    with patch("src.lambda_function.requests.get", return_value=challenge), \
+         patch("src.lambda_function.LISTENBRAINZ_SESSION.post") as mock_post, \
+         patch("src.lambda_function.LISTENBRAINZ_SESSION.get", return_value=success):
+        mock_post.return_value = MagicMock(status_code=302)
+        result = lambda_function.listenbrainz_get(
+            "https://api.listenbrainz.org/1/stats/user/test/artists",
+            params={"count": 5},
+        )
+
+    assert result is success
+    mock_post.assert_called_once()
+    args, kwargs = mock_post.call_args
+    assert args[0] == "https://listenbrainz.org/__meb_verify"
+    assert kwargs["data"]["c"] == "abc"
+    assert kwargs["data"]["d"] == "1"
+    assert kwargs["headers"]["Origin"] == "https://api.listenbrainz.org"
+
+
+@patch("src.lambda_function.requests.get")
+def test_lambda_handler_returns_503_when_challenge_cannot_be_solved(mock_get, mock_cached_model):
+    challenge = MagicMock(
+        status_code=200,
+        text='<title>Verifying your browser</title> <script>const c="abc",t="123",d=1</script> __meb_verify',
+        url="https://api.listenbrainz.org/1/stats/user/test_user/artists?count=50",
+    )
+    mock_get.return_value = challenge
+    with patch("src.lambda_function.solve_listenbrainz_challenge", return_value=False):
+        res = lambda_function.lambda_handler({"queryStringParameters": {"username": "test_user"}})
+    assert res["statusCode"] == 503
+    assert "browser verification" in json.loads(res["body"])["error"].lower()
+

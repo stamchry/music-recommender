@@ -12,9 +12,12 @@ if os.path.exists("/var/task/lib/libgomp.so.1"):
 import json
 import time
 import pickle
+import hashlib
 import logging
+import re
 from pathlib import Path
 from collections import Counter
+from urllib.parse import urlsplit
 import requests
 import numpy as np
 import scipy.sparse as sparse
@@ -28,10 +31,104 @@ MODEL_CACHE = {}
 
 # ListenBrainz requires a descriptive User-Agent with a contact point; requests
 # using the default "python-requests/x.y" can be blocked by their anti-bot gateway.
-LISTENBRAINZ_HEADERS = {
-    "User-Agent": "music-recommender/0.1 (+https://github.com/stamchry/music-recommender)",
-    "Accept": "application/json",
-}
+LISTENBRAINZ_USER_AGENT = "MusicRecommender/0.1 ( https://github.com/stamchry/music-recommender )"
+LISTENBRAINZ_SESSION = requests.Session()
+LISTENBRAINZ_CHALLENGE_URL = "https://listenbrainz.org/__meb_verify"
+
+
+class ListenBrainzUnavailable(RuntimeError):
+    """Raised when ListenBrainz cannot return JSON, including its browser challenge."""
+
+
+def get_listenbrainz_headers():
+    headers = {
+        "User-Agent": LISTENBRAINZ_USER_AGENT,
+        "Accept": "application/json",
+    }
+    token = os.getenv("LISTENBRAINZ_TOKEN")
+    if token:
+        headers["Authorization"] = f"Token {token}"
+    return headers
+
+
+def is_listenbrainz_challenge(response):
+    text = getattr(response, "text", "") or ""
+    return isinstance(text, str) and "Verifying your browser" in text and "__meb_verify" in text
+
+
+def solve_listenbrainz_challenge(response):
+    """Solve MetaBrainz's proof-of-work browser check and keep the verification cookie."""
+    text = response.text
+    c_match = re.search(r'const c="([^"]+)"', text)
+    t_match = re.search(r',t="([^"]+)"', text)
+    d_match = re.search(r',d=(\d+)', text)
+    if not (c_match and t_match and d_match):
+        return False
+
+    challenge, timestamp = c_match.group(1), t_match.group(1)
+    difficulty = int(d_match.group(1))
+    prefix = "0" * difficulty
+
+    # The challenge asks for a nonce whose SHA-256 digest starts with `difficulty` zeros.
+    for nonce in range(5_000_000):
+        digest = hashlib.sha256(f"{challenge}{nonce}".encode()).hexdigest()
+        if digest.startswith(prefix):
+            parsed = urlsplit(response.url)
+            target = parsed.path + (f"?{parsed.query}" if parsed.query else "")
+            headers = get_listenbrainz_headers()
+            headers.update({
+                "Accept": "text/html,application/xhtml+xml",
+                "Origin": "https://api.listenbrainz.org",
+                "Referer": response.url,
+                "Content-Type": "application/x-www-form-urlencoded",
+            })
+            try:
+                verify = LISTENBRAINZ_SESSION.post(
+                    LISTENBRAINZ_CHALLENGE_URL,
+                    data={
+                        "c": challenge,
+                        "t": timestamp,
+                        "n": str(nonce),
+                        "r": target,
+                        "d": str(difficulty),
+                    },
+                    headers=headers,
+                    timeout=10,
+                    allow_redirects=False,
+                )
+            except requests.RequestException as exc:
+                logger.warning("ListenBrainz verification request failed: %s", exc)
+                return False
+            return verify.status_code in (200, 302)
+
+    logger.warning("ListenBrainz challenge was not solved within the nonce limit.")
+    return False
+
+
+def listenbrainz_get(url, params=None, timeout=10):
+    """GET JSON from ListenBrainz, handling MetaBrainz's browser challenge when present."""
+    headers = get_listenbrainz_headers()
+    try:
+        response = requests.get(url, params=params, timeout=timeout, headers=headers)
+    except requests.RequestException as exc:
+        raise ListenBrainzUnavailable("ListenBrainz request failed. Try again shortly.") from exc
+
+    if is_listenbrainz_challenge(response):
+        logger.info("ListenBrainz returned a browser-verification challenge; solving it.")
+        if not solve_listenbrainz_challenge(response):
+            raise ListenBrainzUnavailable(
+                "ListenBrainz is temporarily requiring browser verification. Try again shortly."
+            )
+        try:
+            response = LISTENBRAINZ_SESSION.get(url, params=params, timeout=timeout, headers=headers)
+        except requests.RequestException as exc:
+            raise ListenBrainzUnavailable("ListenBrainz request failed. Try again shortly.") from exc
+        if is_listenbrainz_challenge(response):
+            raise ListenBrainzUnavailable(
+                "ListenBrainz is temporarily requiring browser verification. Try again shortly."
+            )
+
+    return response
 
 def get_model_and_mappings():
     """
@@ -80,8 +177,8 @@ def get_model_and_mappings():
 def fetch_user_artist_profile(username, max_artists=50):
     """
     Fetch pre-computed all-time top artist counts for a user from the ListenBrainz stats engine.
-    Avoids single-album bias and completes in <200 milliseconds without massive log downloading.
-    If the stats engine returns 204 No Content (uncalculated) or empty, gracefully falls back
+    Avoids single-album bias without downloading the user's full listen log.
+    If the stats engine returns 204 No Content (uncalculated) or empty, falls back
     to aggregating recent scrobbles from the /listens endpoint.
     """
     stats_url = f"https://api.listenbrainz.org/1/stats/user/{username}/artists"
@@ -89,7 +186,7 @@ def fetch_user_artist_profile(username, max_artists=50):
     logger.info(f"Querying live ListenBrainz profile stats for {username}...")
     
     try:
-        response = requests.get(stats_url, params=params, timeout=10, headers=LISTENBRAINZ_HEADERS)
+        response = listenbrainz_get(stats_url, params=params, timeout=10)
         if response.status_code == 200 and response.text.strip():
             data = response.json()
             artists = data.get("payload", {}).get("artists", [])
@@ -97,6 +194,8 @@ def fetch_user_artist_profile(username, max_artists=50):
                 return artists
         elif response.status_code not in (200, 204, 404):
             response.raise_for_status()
+    except ListenBrainzUnavailable:
+        raise
     except Exception as e:
         logger.warning(f"Stats endpoint lookup failed for {username}: {e}. Trying raw listens fallback...")
 
@@ -104,7 +203,7 @@ def fetch_user_artist_profile(username, max_artists=50):
     logger.info(f"Falling back to recent listens scrobbles for {username}...")
     listens_url = f"https://api.listenbrainz.org/1/user/{username}/listens"
     try:
-        listens_resp = requests.get(listens_url, params={"count": 100}, timeout=10, headers=LISTENBRAINZ_HEADERS)
+        listens_resp = listenbrainz_get(listens_url, params={"count": 100}, timeout=10)
         if listens_resp.status_code == 404:
             return []
         listens_resp.raise_for_status()
@@ -125,6 +224,8 @@ def fetch_user_artist_profile(username, max_artists=50):
             {"artist_name": artist, "listen_count": count}
             for artist, count in counts.most_common(max_artists)
         ]
+    except ListenBrainzUnavailable:
+        raise
     except Exception as e:
         logger.warning(f"Listens fallback lookup failed for {username}: {e}")
         return []
@@ -286,11 +387,12 @@ def lambda_handler(event, context=None):
         }
         
     start_time = time.time()
+    username = None
     try:
         custom_artists = None
         username = params.get("username")
         
-        # Parse JSON POST body if submitted by Studio Mixer
+        # Parse JSON POST body if submitted by the custom artist mix
         if event.get("body"):
             try:
                 body_data = json.loads(event["body"])
@@ -338,6 +440,13 @@ def lambda_handler(event, context=None):
             "headers": {"Content-Type": "application/json"},
             "body": json.dumps(results, ensure_ascii=False, indent=2)
         }
+    except ListenBrainzUnavailable as lbe:
+        logger.warning("ListenBrainz unavailable: %s", lbe)
+        return {
+            "statusCode": 503,
+            "headers": {"Content-Type": "application/json"},
+            "body": json.dumps({"error": str(lbe), "username": str(username or "Custom Mixer")})
+        }
     except ValueError as ve:
         logger.warning(f"Inference warning: {ve}")
         return {
@@ -360,7 +469,7 @@ if __name__ == "__main__":
     auto_res = lambda_handler(mock_auto)
     print("Autocomplete response:", auto_res["body"])
     
-    print("\n--- 2. TESTING CUSTOM STUDIO MIXER WITH POSITIVE/NEGATIVE RATINGS ---")
+    print("\n--- 2. TESTING CUSTOM ARTIST MIX WITH POSITIVE/NEGATIVE RATINGS ---")
     mock_custom = {"queryStringParameters": {"artists": "Michael Jackson:5,Elvis Presley:4,Black Sabbath:-5"}}
     custom_res = lambda_handler(mock_custom)
     print("Custom Recommendations status:", custom_res["statusCode"])

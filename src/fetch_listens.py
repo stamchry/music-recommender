@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 # Requests using requests' default ("python-requests/x.y") can be blocked by
 # MetaBrainz's anti-bot gateway, which answers with an empty or HTML body.
 # https://listenbrainz.readthedocs.io/en/latest/users/api/#user-agent
-USER_AGENT = "music-recommender/0.1 (+https://github.com/stamchry/music-recommender)"
+USER_AGENT = "MusicRecommender/0.1 ( https://github.com/stamchry/music-recommender )"
 MAX_ATTEMPTS = 3
 REQUEST_TIMEOUT = 15
 # Upper bound for waiting between rate-limited/transient retries (seconds).

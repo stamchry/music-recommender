@@ -76,7 +76,7 @@ Run the web UI against local models with `python -m src.serve_dev` and open `htt
 
 ## Testing
 
-`python -m pytest` runs 43 tests covering config, fetching, dump download, DuckDB cleanup, ALS training, CLI recommendation, the Lambda handler, S3 helpers, the dev server, and weekly orchestration.
+`python -m pytest` runs 45 tests covering config, fetching, dump download, DuckDB cleanup, ALS training, CLI recommendation, the Lambda handler, S3 helpers, the dev server, and weekly orchestration.
 
 ## Evaluation
 

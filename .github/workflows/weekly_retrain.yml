@@ -25,6 +25,11 @@ jobs:
       AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
       AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
       OPENBLAS_NUM_THREADS: "2" # Optimized for 2 vCPU GitHub cloud runners
+      SCORE_NORM_EXPONENT: "0.5"
+      ALS_COUNT_TRANSFORM: "raw"
+      # Enrich the top catalog entries with MusicBrainz identity/type metadata.
+      BUILD_ARTIST_METADATA: "1"
+      ARTIST_METADATA_LIMIT: "200"
 
     steps:
       - name: 📥 Checkout Repository Code

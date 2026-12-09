@@ -7,6 +7,9 @@ on:
       - main
     paths:
       - 'src/lambda_function.py'
+      - 'src/scoring.py'
+      - 'src/artist_metadata.py'
+      - 'src/config.py'
       - 'deploy/lambda_requirements.txt'
       - '.github/workflows/deploy_lambda.yml'
       
@@ -63,8 +66,13 @@ jobs:
           find package/ -name "*.pyc" -delete 2>/dev/null || true
           find package/ -name "*.dist-info" -exec rm -rf {} + 2>/dev/null || true
           
-          echo "Copying recommendation inference entry point..."
-          cp src/lambda_function.py package/
+          echo "Copying recommendation inference package..."
+          rm -rf package/src
+          mkdir -p package/src
+          cp src/__init__.py src/lambda_function.py src/scoring.py src/artist_metadata.py src/config.py package/src/
+          cat > package/lambda_function.py <<'PY'
+          from src.lambda_function import lambda_handler
+          PY
           
           echo "Compressing deployment bundle..."
           cd package

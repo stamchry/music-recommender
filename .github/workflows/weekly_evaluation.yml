@@ -1,0 +1,80 @@
+name: Weekly Offline Evaluation Report
+
+on:
+  # Run after the weekly retraining job so the report describes the same data.
+  workflow_run:
+    workflows: ["Automated Weekly Recommender Retraining & Cloud Sync"]
+    types:
+      - completed
+  workflow_dispatch:
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_S3_BUCKET: ${{ secrets.AWS_S3_BUCKET }}
+      AWS_DEFAULT_REGION: ${{ secrets.AWS_DEFAULT_REGION || 'us-east-1' }}
+      OPENBLAS_NUM_THREADS: "2"
+
+    steps:
+      - name: 📥 Checkout Repository Code
+        uses: actions/checkout@v4
+
+      - name: 🐍 Set up Python 3.11 Environment
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
+
+      - name: 📦 Install Evaluation Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install -e .
+
+      - name: ☁️ Download the exact training parquet from S3
+        run: |
+          if [ -z "$AWS_S3_BUCKET" ]; then
+            echo "⚠️ AWS_S3_BUCKET is not configured. Skipping evaluation."
+            exit 0
+          fi
+          aws s3 cp "s3://$AWS_S3_BUCKET/data/processed/all_listens.parquet" data/processed/all_listens.parquet
+          aws s3 cp "s3://$AWS_S3_BUCKET/models/run_manifest.json" models/run_manifest.json
+          aws s3 cp "s3://$AWS_S3_BUCKET/models/mappings.pkl" models/mappings.pkl
+          aws s3 cp "s3://$AWS_S3_BUCKET/models/artist_metadata.pkl" models/artist_metadata.pkl || true
+
+      - name: 📊 Run temporal evaluation
+        run: |
+          if [ -z "$AWS_S3_BUCKET" ]; then
+            echo "⚠️ AWS_S3_BUCKET is not configured. Nothing to evaluate."
+            exit 0
+          fi
+          python -m src.evaluate \
+            --parquet data/processed/all_listens.parquet \
+            --metadata models/artist_metadata.pkl \
+            --manifest models/run_manifest.json \
+            --model-dir models \
+            --require-manifest-match \
+            --sample-users 2000 \
+            --p-values 0 0.25 0.5 0.75 1.0 \
+            --output-dir data/reports
+
+      - name: ☁️ Upload evaluation report to S3
+        run: |
+          if [ -z "$AWS_S3_BUCKET" ]; then
+            exit 0
+          fi
+          aws s3 cp data/reports/ "s3://$AWS_S3_BUCKET/evaluation/" --recursive
+
+      - name: 📤 Publish report as a workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: evaluation-report
+          path: data/reports/
+          if-no-files-found: warn

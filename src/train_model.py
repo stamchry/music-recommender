@@ -5,6 +5,7 @@ import logging
 import pickle
 from pathlib import Path
 import duckdb
+import numpy as np
 import pandas as pd
 import scipy.sparse as sparse
 import implicit
@@ -33,13 +34,52 @@ def load_user_artist_counts(input_file, threads=2):
     finally:
         con.close()
 
-def train_model(input_file, model_dir, factors=50, regularization=0.1, iterations=20, random_state=42):
+def transform_play_counts(df_counts, transform="raw"):
+    """Apply an optional transform to the play-count column.
+
+    ``raw`` keeps the historical behaviour.  ``cap20`` limits power-user
+    dominance, while ``sqrt`` and ``log1p`` compress the long tail more
+    aggressively.  The transform is recorded in the run manifest and is
+    evaluated by ``src.evaluate``.
+    """
+    transform = (transform or "raw").lower()
+    df = df_counts.copy()
+    plays = df["plays"].astype(float)
+
+    if transform == "raw":
+        return df
+    if transform == "cap20":
+        df["plays"] = plays.clip(upper=20.0)
+    elif transform == "sqrt":
+        df["plays"] = plays.pow(0.5)
+    elif transform == "log1p":
+        df["plays"] = np.log1p(plays)
+    else:
+        raise ValueError(
+            f"Unknown ALS_COUNT_TRANSFORM '{transform}'. "
+            "Expected one of: raw, cap20, sqrt, log1p."
+        )
+    return df
+
+
+def train_model(
+    input_file,
+    model_dir,
+    factors=50,
+    regularization=0.1,
+    iterations=20,
+    random_state=42,
+    count_transform="raw",
+):
     logger.info(f"Loading data from {input_file}")
     df_counts = load_user_artist_counts(input_file)
     
     if len(df_counts) == 0:
         logger.error("No data available to train the model.")
         return
+
+    df_counts = transform_play_counts(df_counts, transform=count_transform)
+    logger.info(f"Play-count transform: {count_transform}")
         
     # We will build an implicit feedback model where items are artists.
     users = df_counts['user_name'].astype('category')
@@ -86,10 +126,12 @@ def train_model(input_file, model_dir, factors=50, regularization=0.1, iteration
 
 def main():
     load_dotenv(override=True)
-    from src.config import ALL_LISTENS_PARQUET, MODELS_DIR, ALS_FACTORS, ALS_REGULARIZATION, ALS_ITERATIONS, ALS_RANDOM_STATE
+    import importlib
+    from src import config as cfg
+    importlib.reload(cfg)
     
-    input_file = ALL_LISTENS_PARQUET
-    model_dir = MODELS_DIR
+    input_file = cfg.ALL_LISTENS_PARQUET
+    model_dir = cfg.MODELS_DIR
     
     bucket = os.getenv("AWS_S3_BUCKET")
     if bucket:
@@ -99,8 +141,57 @@ def main():
     if not input_file.exists():
         logger.error(f"Input file not found: {input_file}. Run clean_duckdb.py first.")
         return
-        
-    train_model(input_file, model_dir, factors=ALS_FACTORS, regularization=ALS_REGULARIZATION, iterations=ALS_ITERATIONS, random_state=ALS_RANDOM_STATE)
+
+    count_transform = os.getenv("ALS_COUNT_TRANSFORM", cfg.ALS_COUNT_TRANSFORM).strip().lower()
+    score_exponent = float(os.getenv("SCORE_NORM_EXPONENT", cfg.SCORE_NORM_EXPONENT))
+    build_metadata = os.getenv(
+        "BUILD_ARTIST_METADATA", "1" if cfg.BUILD_ARTIST_METADATA else "0"
+    ).strip().lower() in {"1", "true", "yes", "on"}
+    metadata_limit = int(os.getenv("ARTIST_METADATA_LIMIT", cfg.ARTIST_METADATA_LIMIT))
+
+    train_model(
+        input_file,
+        model_dir,
+        factors=cfg.ALS_FACTORS,
+        regularization=cfg.ALS_REGULARIZATION,
+        iterations=cfg.ALS_ITERATIONS,
+        random_state=cfg.ALS_RANDOM_STATE,
+        count_transform=count_transform,
+    )
+
+    if not (model_dir / "als_model.pkl").exists():
+        logger.error("Training did not produce a model; skipping metadata, manifest and upload.")
+        return
+
+    if build_metadata:
+        try:
+            from src.artist_metadata import build_artist_metadata
+            build_artist_metadata(
+                input_file,
+                model_dir,
+                model_dir / "artist_metadata.pkl",
+                limit=metadata_limit,
+                enrich=True,
+            )
+        except Exception as exc:
+            logger.warning("Artist metadata build failed; continuing without it: %s", exc)
+
+    from src.run_manifest import build_run_manifest
+    build_run_manifest(
+        input_file,
+        model_dir,
+        config={
+            "als_factors": cfg.ALS_FACTORS,
+            "als_regularization": cfg.ALS_REGULARIZATION,
+            "als_iterations": cfg.ALS_ITERATIONS,
+            "als_random_state": cfg.ALS_RANDOM_STATE,
+            "als_count_transform": count_transform,
+            "score_norm_exponent": score_exponent,
+            "min_user_plays": cfg.MIN_USER_PLAYS,
+            "min_artist_plays": cfg.MIN_ARTIST_PLAYS,
+            "fetch_num_days": cfg.FETCH_NUM_DAYS,
+        },
+    )
     
     if bucket:
         from src.s3_utils import upload_directory

@@ -54,15 +54,32 @@ def ingest_into_staging_db(input_patterns, staging_db_path):
         artist_name VARCHAR,
         release_name VARCHAR,
         recording_mbid VARCHAR,
-        release_mbid VARCHAR
+        release_mbid VARCHAR,
+        artist_mbid VARCHAR
     );
     """)
+    # Keep forward compatibility with staging DBs created before artist_mbid
+    # was added.  Old rows keep a NULL MBID until they are re-ingested.
+    con.execute("ALTER TABLE staged_listens ADD COLUMN IF NOT EXISTS artist_mbid VARCHAR;")
     
     schema_declaration = {
         'user_name': 'VARCHAR',
         'timestamp': 'BIGINT',
         'listened_at': 'BIGINT',
-        'track_metadata': 'STRUCT(artist_name VARCHAR, track_name VARCHAR, release_name VARCHAR, additional_info STRUCT(recording_mbid VARCHAR, release_mbid VARCHAR))'
+        'track_metadata': (
+            'STRUCT('
+            'artist_name VARCHAR, '
+            'track_name VARCHAR, '
+            'release_name VARCHAR, '
+            'additional_info STRUCT(recording_mbid VARCHAR, release_mbid VARCHAR), '
+            'mbid_mapping STRUCT('
+            'artist_mbids VARCHAR[], '
+            'recording_mbid VARCHAR, '
+            'release_mbid VARCHAR, '
+            'artists STRUCT(artist_credit_name VARCHAR, artist_mbid VARCHAR, join_phrase VARCHAR)[]'
+            ')'
+            ')'
+        )
     }
     
     # Pass exact verified file paths to DuckDB read_json
@@ -78,7 +95,14 @@ def ingest_into_staging_db(input_patterns, staging_db_path):
             TRIM(track_metadata.artist_name) AS raw_artist_name,
             TRIM(track_metadata.release_name) AS release_name,
             COALESCE(track_metadata.additional_info.recording_mbid, '') AS recording_mbid,
-            COALESCE(track_metadata.additional_info.release_mbid, '') AS release_mbid
+            COALESCE(track_metadata.additional_info.release_mbid, '') AS release_mbid,
+            -- Only trust an MBID when the listen maps to a single artist credit.
+            -- Multi-artist credits stay NULL and fall back to the name key.
+            CASE
+                WHEN array_length(track_metadata.mbid_mapping.artist_mbids, 1) = 1
+                THEN track_metadata.mbid_mapping.artist_mbids[1]
+                ELSE NULL
+            END AS artist_mbid
         FROM read_json({file_list_sql}, columns={schema_declaration}, ignore_errors=True)
     ),
     entity_resolution AS (
@@ -95,7 +119,8 @@ def ingest_into_staging_db(input_patterns, staging_db_path):
             TRIM(REGEXP_REPLACE(raw_artist_name, '\s+', ' ', 'g')) AS artist_name,
             release_name,
             recording_mbid,
-            release_mbid
+            release_mbid,
+            artist_mbid
         FROM raw_listens
     ),
     valid_listens AS (
@@ -138,9 +163,20 @@ def compile_staged_to_parquet(staging_db_path, output_file, min_user_plays=10, m
     sql_query = rf"""
     COPY (
         WITH deduplicated AS (
-            -- Step 1: Global Deduplication across all historical ingested batches
-            SELECT DISTINCT *
+            -- Step 1: Global Deduplication across all historical ingested batches.
+            -- artist_mbid is selected separately (MAX) so the same listen is not
+            -- duplicated when one batch has an MBID mapping and another does not.
+            SELECT
+                user_name,
+                listened_at,
+                track_name,
+                artist_name,
+                release_name,
+                recording_mbid,
+                release_mbid,
+                MAX(artist_mbid) AS artist_mbid
             FROM staged_listens
+            GROUP BY 1, 2, 3, 4, 5, 6, 7
         ),
         active_users AS (
             -- Step 2a: Feature Selection (Active listeners across entire rolling time window)

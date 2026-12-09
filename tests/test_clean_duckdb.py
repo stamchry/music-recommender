@@ -80,3 +80,93 @@ def test_duckdb_staged_dedupe(tmp_path):
     assert len(df) == 3
     assert set(df["track_name"].tolist()) == {"Song One", "Song Two", "Song Three"}
     assert all(df["artist_name"] == "Artist One")
+
+
+def test_duplicate_listen_keeps_mbid_without_double_counting(tmp_path):
+    base = {
+        "user_name": "listener_alpha",
+        "listened_at": 1700000000,
+        "track_metadata": {
+            "track_name": "Song One",
+            "artist_name": "Artist One",
+            "release_name": "Album A",
+        },
+    }
+    with_mbid = {
+        "user_name": "listener_alpha",
+        "listened_at": 1700000000,
+        "track_metadata": {
+            "track_name": "Song One",
+            "artist_name": "Artist One",
+            "release_name": "Album A",
+            "mbid_mapping": {
+                "artist_mbids": ["00000000-0000-0000-0000-000000000001"],
+            },
+        },
+    }
+    file1 = tmp_path / "day1_listens.json"
+    with open(file1, "w") as f:
+        json.dump([base, with_mbid], f)
+
+    staging_db = tmp_path / "staging.duckdb"
+    output_parquet = tmp_path / "final.parquet"
+    ingest_into_staging_db(str(file1), staging_db)
+    compile_staged_to_parquet(staging_db, output_parquet, min_user_plays=1, min_artist_plays=1)
+
+    df = pd.read_parquet(output_parquet)
+    assert len(df) == 1
+    assert df.iloc[0]["artist_mbid"] == "00000000-0000-0000-0000-000000000001"
+
+
+def test_duckdb_retains_single_artist_mbid(tmp_path):
+    dump = [
+        {
+            "user_name": "listener_alpha",
+            "listened_at": 1700000000,
+            "track_metadata": {
+                "track_name": "Song One",
+                "artist_name": "Artist One",
+                "release_name": "Album A",
+                "mbid_mapping": {
+                    "artist_mbids": ["00000000-0000-0000-0000-000000000001"],
+                    "artists": [
+                        {
+                            "artist_credit_name": "Artist One",
+                            "artist_mbid": "00000000-0000-0000-0000-000000000001",
+                            "join_phrase": "",
+                        }
+                    ],
+                },
+            },
+        },
+        {
+            "user_name": "listener_alpha",
+            "listened_at": 1700000100,
+            "track_metadata": {
+                "track_name": "Collaboration",
+                "artist_name": "Artist One, Artist Two",
+                "mbid_mapping": {
+                    "artist_mbids": [
+                        "00000000-0000-0000-0000-000000000001",
+                        "00000000-0000-0000-0000-000000000002",
+                    ],
+                    "artists": [
+                        {"artist_credit_name": "Artist One", "artist_mbid": "00000000-0000-0000-0000-000000000001", "join_phrase": ", "},
+                        {"artist_credit_name": "Artist Two", "artist_mbid": "00000000-0000-0000-0000-000000000002", "join_phrase": ""},
+                    ],
+                },
+            },
+        },
+    ]
+    file1 = tmp_path / "day1_listens.json"
+    with open(file1, "w") as f:
+        json.dump(dump, f)
+
+    staging_db = tmp_path / "staging.duckdb"
+    output_parquet = tmp_path / "final.parquet"
+    ingest_into_staging_db(str(file1), staging_db)
+    compile_staged_to_parquet(staging_db, output_parquet, min_user_plays=1, min_artist_plays=1)
+
+    df = pd.read_parquet(output_parquet).set_index("track_name")
+    assert df.loc["Song One", "artist_mbid"] == "00000000-0000-0000-0000-000000000001"
+    assert pd.isna(df.loc["Collaboration", "artist_mbid"])

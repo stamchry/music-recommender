@@ -42,6 +42,33 @@ def test_predict_custom_mixer_negative_rating(mock_cached_model):
     assert "recommendations" in data
     assert len(data["recommendations"]) > 0
 
+def test_recommendations_include_entity_metadata(mock_cached_model):
+    model, mappings = mock_cached_model
+    lambda_function.MODEL_CACHE["artist_metadata"] = {
+        "Daft Punk": {
+            "mbid": "00000000-0000-0000-0000-000000000001",
+            "type": "Group",
+            "disambiguation": "French electronic duo",
+            "tags": ["electronic"],
+            "content_type": "music",
+            "ambiguous": False,
+        }
+    }
+    lambda_function.MODEL_CACHE["item_norms"] = np.array([1.0, 0.7, 0.14])
+    lambda_function.MODEL_CACHE["item_norm_percentiles"] = np.array([99.9, 50.0, 10.0])
+    lambda_function.MODEL_CACHE["score_norm_exponent"] = 0.5
+
+    response = lambda_function.lambda_handler({
+        "queryStringParameters": {"artists": "Daft Punk:5"}
+    })
+    data = json.loads(response["body"])
+    first = data["recommendations"][0]
+    assert first["metadata"]["content_type"] == "music"
+    assert first["metadata"]["musicbrainz_url"].endswith(first["metadata"]["mbid"])
+    assert first["item_norm_percentile"] == 99.9
+    assert data["scoring"]["norm_exponent"] == 0.5
+
+
 def test_lambda_handler_post_json_body(mock_cached_model):
     event = {
         "body": json.dumps({

@@ -371,15 +371,45 @@ document.addEventListener("DOMContentLoaded", () => {
     const recs = data.recommendations || [];
     const maxConf = recs.length > 0 ? Math.max(...recs.map(r => r.confidence)) : 1.5;
 
+    const contentTypeLabels = {
+      audio_drama: "Audio drama",
+      audiobook: "Audiobook",
+      spoken_word: "Spoken word"
+    };
+
     recs.forEach((rec) => {
+      const meta = rec.metadata || {};
+      const contentType = meta.content_type || "unknown";
+      const contentTypeLabel = contentTypeLabels[contentType];
+      const isNonMusic = Boolean(contentTypeLabel);
       const spotifyUrl = `https://open.spotify.com/search/${encodeURIComponent(rec.artist)}`;
-      const ytUrl = `https://music.youtube.com/search?q=${encodeURIComponent(rec.artist)}`;
+      const ytUrl = isNonMusic
+        ? `https://www.youtube.com/results?search_query=${encodeURIComponent(rec.artist)}`
+        : `https://music.youtube.com/search?q=${encodeURIComponent(rec.artist)}`;
+      const ytLabel = isNonMusic ? "Search YouTube" : "Listen on YouTube Music";
       const asciiBar = generateAsciiBar(rec.confidence, maxConf);
+
+      const metaBits = [];
+      if (contentTypeLabel) {
+        metaBits.push(`<span class="entity-badge entity-${escapeHtml(contentType)}">${escapeHtml(contentTypeLabel)}</span>`);
+      }
+      if (meta.ambiguous) {
+        metaBits.push('<span class="entity-badge entity-ambiguous">Ambiguous entity</span>');
+      }
+      if (meta.disambiguation) {
+        metaBits.push(`<span class="entity-disambiguation">${escapeHtml(meta.disambiguation)}</span>`);
+      }
+      if (meta.musicbrainz_url) {
+        metaBits.push(`<a href="${escapeHtml(meta.musicbrainz_url)}" target="_blank" rel="noopener noreferrer" class="mb-link" title="Open the MusicBrainz entity">MusicBrainz</a>`);
+      }
+      const metaLine = metaBits.length > 0
+        ? `<div class="entity-meta">${metaBits.join('<span class="entity-sep">·</span>')}</div>`
+        : "";
 
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td style="color: var(--term-amber); font-weight: 700;">#0${rec.rank}</td>
-        <td style="font-weight: 700; color: var(--text-bright); font-size: 1rem;">${escapeHtml(rec.artist)}</td>
+        <td style="font-weight: 700; color: var(--text-bright); font-size: 1rem;">${escapeHtml(rec.artist)}${metaLine}</td>
         <td>
           <span style="display: inline-block; width: 55px; color: var(--text-main); font-weight: 600;">${rec.confidence}</span>
           ${asciiBar}
@@ -389,7 +419,7 @@ document.addEventListener("DOMContentLoaded", () => {
               Listen on Spotify
             </a>
             <a href="${ytUrl}" target="_blank" rel="noopener noreferrer" class="action-btn youtube-btn">
-              Listen on YouTube Music
+              ${escapeHtml(ytLabel)}
             </a>
           </div>
         </td>

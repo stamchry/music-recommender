@@ -23,6 +23,10 @@ import numpy as np
 import scipy.sparse as sparse
 from dotenv import load_dotenv
 
+from src.artist_metadata import load_artist_metadata, musicbrainz_url
+from src.config import SCORE_NORM_EXPONENT
+from src.scoring import apply_norm_damping, item_norms, norm_percentiles
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
 
@@ -165,6 +169,7 @@ def get_model_and_mappings():
     base_dir = Path(__file__).resolve().parent.parent
     local_model = base_dir / "models" / "als_model.pkl"
     local_mappings = base_dir / "models" / "mappings.pkl"
+    local_metadata = base_dir / "models" / "artist_metadata.pkl"
     
     # Check local models directory first
     if local_model.exists() and local_mappings.exists():
@@ -173,6 +178,7 @@ def get_model_and_mappings():
             model = pickle.load(f)
         with open(local_mappings, "rb") as f:
             mappings = pickle.load(f)
+        metadata = load_artist_metadata(local_metadata)
     else:
         # We are in AWS Lambda or cloud environment - download lightweight artifacts from S3 to /tmp
         logger.info("Local models not found. Fetching from AWS S3 into /tmp storage...")
@@ -184,18 +190,41 @@ def get_model_and_mappings():
         s3 = boto3.client("s3")
         tmp_model = "/tmp/als_model.pkl"
         tmp_mappings = "/tmp/mappings.pkl"
+        tmp_metadata = "/tmp/artist_metadata.pkl"
         
         s3.download_file(bucket_name, "models/als_model.pkl", tmp_model)
         s3.download_file(bucket_name, "models/mappings.pkl", tmp_mappings)
+        try:
+            s3.download_file(bucket_name, "models/artist_metadata.pkl", tmp_metadata)
+        except Exception as exc:
+            logger.info("Artist metadata sidecar not available in S3 (%s); continuing without it.", exc)
+            metadata = {}
+        else:
+            metadata = load_artist_metadata(tmp_metadata)
         
         with open(tmp_model, "rb") as f:
             model = pickle.load(f)
         with open(tmp_mappings, "rb") as f:
             mappings = pickle.load(f)
-            
+
+    # Item norms are useful for diagnostics and for keeping autocomplete
+    # popularity ordering unchanged after damping.
+    score_exponent = float(os.getenv("SCORE_NORM_EXPONENT", SCORE_NORM_EXPONENT))
+    raw_norms = item_norms(model.item_factors)
+    MODEL_CACHE['item_norms'] = raw_norms
+    MODEL_CACHE['item_norm_percentiles'] = norm_percentiles(raw_norms)
+    MODEL_CACHE['score_norm_exponent'] = score_exponent
+    apply_norm_damping(model, score_exponent)
+    logger.info(
+        "Applied item-norm damping (exponent=%.2f); catalog=%d items.",
+        score_exponent,
+        len(mappings['artist_cat']),
+    )
+
     # Cache in warm Lambda RAM
     MODEL_CACHE['model'] = model
     MODEL_CACHE['mappings'] = mappings
+    MODEL_CACHE['artist_metadata'] = metadata
     return model, mappings
 
 def fetch_user_artist_profile(username, max_artists=50):
@@ -273,9 +302,15 @@ def search_artist_catalog(query_prefix, limit=10):
             if len(candidate_indices) >= 200:
                 break
                 
-    # Sort matches by the L2 norm of their latent embedding factor (directly proportional to dataset popularity!)
-    if candidate_indices and hasattr(model, "item_factors"):
-        candidate_indices.sort(key=lambda idx: float(np.linalg.norm(model.item_factors[idx])), reverse=True)
+    # Sort matches by the original latent-embedding norm (a popularity proxy).
+    # Use the pre-damping norms so autocomplete ordering does not change when
+    # the scoring exponent is tuned.
+    raw_norms = MODEL_CACHE.get("item_norms")
+    if candidate_indices:
+        if raw_norms is not None and len(raw_norms) > max(candidate_indices):
+            candidate_indices.sort(key=lambda idx: float(raw_norms[idx]), reverse=True)
+        elif hasattr(model, "item_factors"):
+            candidate_indices.sort(key=lambda idx: float(np.linalg.norm(model.item_factors[idx])), reverse=True)
         
     return [str(artist_cat[idx]) for idx in candidate_indices[:limit]]
 
@@ -375,13 +410,32 @@ def predict_recommendations(username=None, custom_artists=None, n_recommendation
         ids = ids[:n_recommendations]
         scores = scores[:n_recommendations]
     
+    metadata_map = MODEL_CACHE.get("artist_metadata", {})
+    raw_norms = MODEL_CACHE.get("item_norms")
+    norm_pcts = MODEL_CACHE.get("item_norm_percentiles")
+
     recommendations = []
     for i, (artist_idx, score) in enumerate(zip(ids, scores)):
-        recommendations.append({
+        artist_name = str(artist_cat[artist_idx])
+        meta = metadata_map.get(artist_name, {})
+        rec = {
             "rank": i + 1,
-            "artist": str(artist_cat[artist_idx]),
-            "confidence": round(float(score), 4)
-        })
+            "artist": artist_name,
+            "confidence": round(float(score), 4),
+        }
+        if meta:
+            rec["metadata"] = {
+                "mbid": meta.get("mbid"),
+                "type": meta.get("type"),
+                "disambiguation": meta.get("disambiguation", ""),
+                "tags": meta.get("tags", []),
+                "content_type": meta.get("content_type", "unknown"),
+                "ambiguous": bool(meta.get("ambiguous", False)),
+                "musicbrainz_url": musicbrainz_url(meta.get("mbid")),
+            }
+        if raw_norms is not None and norm_pcts is not None:
+            rec["item_norm_percentile"] = round(float(norm_pcts[artist_idx]), 2)
+        recommendations.append(rec)
         
     return {
         "username": display_name,
@@ -389,7 +443,11 @@ def predict_recommendations(username=None, custom_artists=None, n_recommendation
         "total_community_users": len(mappings.get("user_cat", [])),
         "profile_matches_found": len(matched_artists),
         "top_scrobbles_sampled": matched_artists[:10],
-        "recommendations": recommendations
+        "recommendations": recommendations,
+        "scoring": {
+            "norm_exponent": MODEL_CACHE.get("score_norm_exponent", SCORE_NORM_EXPONENT),
+            "metadata_entries": len(metadata_map),
+        },
     }
 
 def lambda_handler(event, context=None):

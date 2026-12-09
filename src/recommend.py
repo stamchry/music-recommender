@@ -8,6 +8,9 @@ import scipy.sparse as sparse
 import pandas as pd
 from dotenv import load_dotenv
 
+from src.config import SCORE_NORM_EXPONENT
+from src.scoring import apply_norm_damping
+
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -16,6 +19,9 @@ def load_model(model_dir):
         model = pickle.load(f)
     with open(model_dir / "mappings.pkl", "rb") as f:
         mappings = pickle.load(f)
+    score_exponent = float(os.getenv("SCORE_NORM_EXPONENT", SCORE_NORM_EXPONENT))
+    apply_norm_damping(model, score_exponent)
+    logger.info("Applied item-norm damping (exponent=%.2f).", score_exponent)
     return model, mappings
 
 def recommend(username, model_dir, data_dir, n_recommendations=10):
@@ -53,10 +59,13 @@ def recommend(username, model_dir, data_dir, n_recommendations=10):
     
     logger.info(f"Generating top {n_recommendations} recommendations for {username}...")
     
+    # Fold the user vector in against the damped item factors so the CLI uses
+    # the same scoring path as the Lambda endpoint.
     ids, scores = model.recommend(
-        user_id, 
-        user_items[0], 
+        0,
+        user_items,
         N=n_recommendations,
+        recalculate_user=True,
         filter_already_liked_items=True
     )
     

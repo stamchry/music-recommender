@@ -300,6 +300,55 @@ body {
 .youtube-btn { color: #ff3333; border-color: rgba(255, 51, 51, 0.35); }
 .youtube-btn:hover { background: rgba(255, 51, 51, 0.15); border-color: #ff3333; transform: translateX(2px); }
 
+/* --- Entity metadata (MusicBrainz sidecar) --- */
+.entity-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--term-dim);
+}
+
+.entity-badge {
+  display: inline-block;
+  padding: 0.08rem 0.4rem;
+  border: 1px solid #2a3540;
+  border-radius: 3px;
+  background: #111820;
+  color: var(--term-cyan);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.entity-audio_drama { color: #f0b35a; border-color: rgba(240, 179, 90, 0.4); }
+.entity-audiobook { color: #c08cff; border-color: rgba(192, 140, 255, 0.4); }
+.entity-spoken_word { color: #8fd3ff; border-color: rgba(143, 211, 255, 0.4); }
+.entity-ambiguous { color: #ff8f8f; border-color: rgba(255, 143, 143, 0.4); }
+
+.entity-disambiguation {
+  color: var(--term-dim);
+  font-style: italic;
+}
+
+.entity-sep {
+  color: #34404b;
+}
+
+.mb-link {
+  color: var(--term-green);
+  text-decoration: none;
+  border-bottom: 1px dotted currentColor;
+}
+
+.mb-link:hover {
+  color: var(--text-bright);
+}
+
 footer {
   border-top: 1px solid #1a2027;
   padding: 1rem 2rem;
